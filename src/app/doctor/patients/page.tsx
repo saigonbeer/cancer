@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useToast, useConfirm } from '@/components/UIFeedback';
 import { CancerTypePicker, RegimenSuggestInput, DrugNameSuggestInput, type CancerTypeOption } from '@/components/CatalogPicker';
+import { DurationInput } from '@/components/DurationInput';
+import { UncheckedDrugsNotice } from '@/components/UncheckedDrugsNotice';
 
 type MainTab = 'record' | 'accounts';
 type RecordTab = 'first' | 'followup' | 'side';
@@ -19,7 +21,7 @@ const METHODS: Array<{ key: string; label: string; drugs: boolean; fields: Array
 type MethodState = { on: boolean; data: Record<string, any>; drugs: any[] };
 type MethodsState = Record<string, MethodState>;
 
-const emptyDrug = () => ({ drugName: '', dose: '', frequency: '', quantity: '' });
+const emptyDrug = () => ({ drugName: '', dose: '', frequency: '', duration: '', quantity: '' });
 
 function emptyMethods(): MethodsState {
   return Object.fromEntries(METHODS.map((m) => [m.key, { on: false, data: {}, drugs: [] as any[] }])) as MethodsState;
@@ -137,10 +139,11 @@ function MethodsEditor({ value, onChange }: { value: MethodsState; onChange: (v:
                       const setDrug = (field: string, v: string) =>
                         patch(m.key, { drugs: cur.drugs.map((x: any, j: number) => (j === idx ? { ...x, [field]: v } : x)) });
                       return (
-                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr 0.8fr auto', gap: 8, alignItems: 'center' }}>
+                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.9fr 1fr 1.3fr 0.7fr auto', gap: 8, alignItems: 'center' }}>
                           <DrugNameSuggestInput placeholder='Tên thuốc' value={d.drugName} onChange={(v) => setDrug('drugName', v)} />
                           <input type='text' placeholder='Liều lượng' value={d.dose} onChange={(e) => setDrug('dose', e.target.value)} />
                           <input type='text' placeholder='Tần suất' value={d.frequency} onChange={(e) => setDrug('frequency', e.target.value)} />
+                          <DurationInput value={d.duration} onChange={(v) => setDrug('duration', v)} />
                           <input type='text' placeholder='Số lượng' value={d.quantity} onChange={(e) => setDrug('quantity', e.target.value)} />
                           <button type='button' onClick={() => patch(m.key, { drugs: cur.drugs.filter((_: any, j: number) => j !== idx) })} style={{ border: 'none', background: 'none', color: 'var(--red)', cursor: 'pointer', fontSize: 16 }}>✕</button>
                         </div>
@@ -172,7 +175,7 @@ function collectDrugs(methods: MethodsState) {
   return METHODS.filter((m) => methods[m.key].on).flatMap((m) =>
     methods[m.key].drugs
       .filter((d) => d.drugName.trim())
-      .map((d) => ({ drugName: d.drugName.trim(), dose: d.dose, frequency: d.frequency, quantity: d.quantity }))
+      .map((d) => ({ drugName: d.drugName.trim(), dose: d.dose, frequency: d.frequency, duration: d.duration, quantity: d.quantity }))
   );
 }
 
@@ -209,7 +212,7 @@ function VisitSummary({ v }: { v: any }) {
           <div style={{ fontWeight: 700, fontSize: 28, marginBottom: 8 }}>Đơn thuốc</div>
           {items.map((it: any) => (
             <div key={it.id} style={{ fontSize: 26, marginTop: 4 }}>
-              • {it.drugName} — {it.dose || ''} {it.frequency || ''} {it.quantity ? '· SL ' + it.quantity : ''}
+              • {it.drugName} — {it.dose || ''} {it.frequency || ''} {it.duration ? '· ' + it.duration : ''} {it.quantity ? '· SL ' + it.quantity : ''}
             </div>
           ))}
         </div>
@@ -299,7 +302,7 @@ export default function DoctorPatientsPage() {
   const [apptFirst, setApptFirst] = useState(emptyAppt());
   const [apptFollow, setApptFollow] = useState(emptyAppt());
 
-  const [pendingRxAck, setPendingRxAck] = useState<{ visitId: string; items: any[]; interactions: any[] } | null>(null);
+  const [pendingRxAck, setPendingRxAck] = useState<{ visitId: string; items: any[]; interactions: any[]; uncheckedDrugs: string[] } | null>(null);
   const [ackNote, setAckNote] = useState('');
   const [ackSaving, setAckSaving] = useState(false);
 
@@ -426,10 +429,10 @@ export default function DoctorPatientsPage() {
       });
       const rxData = await rx.json().catch(() => ({}));
       if (rx.ok && rxData.needsAck) {
-        // Phát hiện tương tác thuốc: KHÔNG được coi là đã lưu đơn — chờ bác sĩ xác nhận trước khi lưu.
-        setPendingRxAck({ visitId: data.visit.id, items, interactions: rxData.interactions || [] });
+        // Có cảnh báo: KHÔNG được coi là đã lưu đơn — chờ bác sĩ xác nhận trước khi lưu.
+        setPendingRxAck({ visitId: data.visit.id, items, interactions: rxData.interactions || [], uncheckedDrugs: rxData.uncheckedDrugs || [] });
         setAckNote('');
-        setMessage((type === 'FIRST' ? 'Đã lưu khám lần đầu.' : 'Đã lưu lượt tái khám.') + scheduled + ' Phát hiện tương tác thuốc — cần xác nhận để lưu đơn thuốc (xem hộp thoại).');
+        setMessage((type === 'FIRST' ? 'Đã lưu khám lần đầu.' : 'Đã lưu lượt tái khám.') + scheduled + ' Đơn thuốc chưa lưu — cần xác nhận cảnh báo trong hộp thoại.');
         if (type === 'FIRST') {
           setFirst(emptyFirst());
           setApptFirst(emptyAppt());
@@ -475,7 +478,7 @@ export default function DoctorPatientsPage() {
       setWarnings(pendingRxAck.interactions);
       setPendingRxAck(null);
       setAckNote('');
-      toast.success('Đã lưu đơn thuốc (đã xác nhận tương tác thuốc).');
+      toast.success(pendingRxAck.interactions.length > 0 ? 'Đã lưu đơn thuốc (đã xác nhận tương tác thuốc).' : 'Đã lưu đơn thuốc.');
       if (selected) loadRecord(selected.id);
     } finally {
       setAckSaving(false);
@@ -485,7 +488,7 @@ export default function DoctorPatientsPage() {
   function cancelRxAck() {
     setPendingRxAck(null);
     setAckNote('');
-    toast.error('Chưa lưu đơn thuốc do có tương tác thuốc chưa được xác nhận.');
+    toast.error('Chưa lưu đơn thuốc do cảnh báo chưa được xác nhận.');
   }
 
   function openCreateAccount() {
@@ -831,9 +834,11 @@ export default function DoctorPatientsPage() {
       {pendingRxAck && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 20 }}>
           <div className='sec-card' style={{ width: 560, maxHeight: '90vh', overflowY: 'auto', padding: 24 }}>
-            <h2 style={{ fontSize: 18, fontWeight: 700, marginTop: 0, color: 'var(--red)' }}>⚠ Phát hiện tương tác thuốc</h2>
+            <h2 style={{ fontSize: 18, fontWeight: 700, marginTop: 0, color: 'var(--red)' }}>
+              ⚠ {pendingRxAck.interactions.length > 0 ? 'Phát hiện tương tác thuốc' : 'Có thuốc chưa kiểm tra được tương tác'}
+            </h2>
             <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 14 }}>
-              Đơn thuốc trong lượt khám này <strong>chưa được lưu</strong>. Bác sĩ cần xác nhận đã biết các tương tác dưới đây để tiếp tục lưu đơn, hoặc hủy để chỉnh lại thuốc.
+              Đơn thuốc trong lượt khám này <strong>chưa được lưu</strong>. Bác sĩ cần xác nhận đã biết các cảnh báo dưới đây để tiếp tục lưu đơn, hoặc hủy để chỉnh lại thuốc.
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
               {pendingRxAck.interactions.map((w: any, i: number) => (
@@ -841,13 +846,14 @@ export default function DoctorPatientsPage() {
                   <strong>{w.drugA?.name}</strong> với <strong>{w.drugB?.name}</strong>: {w.description} (Mức độ: {w.severity})
                 </div>
               ))}
+              <UncheckedDrugsNotice drugs={pendingRxAck.uncheckedDrugs} />
             </div>
-            <label className='field-label'>Lý do vẫn kê đơn dù có tương tác (tùy chọn)</label>
+            <label className='field-label'>Lý do vẫn kê đơn {pendingRxAck.interactions.length > 0 ? '(bắt buộc)' : '(tùy chọn)'}</label>
             <textarea rows={3} value={ackNote} onChange={(e) => setAckNote(e.target.value)} placeholder='Ví dụ: đã theo dõi sát, giảm liều...' />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
               <button type='button' className='ghostbtn' onClick={cancelRxAck}>Hủy, không lưu đơn</button>
-              <button type='button' className='addbtn' style={{ background: 'var(--red)' }} onClick={confirmRxAck} disabled={ackSaving}>
-                {ackSaving ? 'Đang lưu...' : 'Xác nhận kê đơn dù có tương tác'}
+              <button type='button' className='addbtn' style={{ background: 'var(--red)' }} onClick={confirmRxAck} disabled={ackSaving || (pendingRxAck.interactions.length > 0 && !ackNote.trim())}>
+                {ackSaving ? 'Đang lưu...' : 'Xác nhận, vẫn kê đơn'}
               </button>
             </div>
           </div>

@@ -33,6 +33,10 @@ const mockDoctorFindUnique = prisma.doctorProfile.findUnique as ReturnType<typeo
 const mockAssert = assertPermission as ReturnType<typeof vi.fn>;
 const mockOwns = assertOwnsPatient as ReturnType<typeof vi.fn>;
 
+/** Mặc định mỗi thuốc đều có dữ liệu tương tác, trừ khi test ghi đè _count. */
+const mockCatalog = (drugs: object[]) =>
+  mockDrugFind.mockResolvedValue(drugs.map((d) => ({ _count: { interactionsA: 1, interactionsB: 0 }, ...d })));
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockAssert.mockResolvedValue(undefined);
@@ -43,14 +47,49 @@ beforeEach(() => {
 });
 
 describe('checkDrugInteractions', () => {
-  it('returns empty array when fewer than 2 drugs', async () => {
-    expect(await checkDrugInteractions(['Aspirin'])).toEqual([]);
-    expect(await checkDrugInteractions([])).toEqual([]);
+  it('does not query anything when there are no drugs', async () => {
+    expect(await checkDrugInteractions([])).toEqual({ interactions: [], uncheckedDrugs: [] });
     expect(mockDrugFind).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['khác hoa thường', 'WARFARIN sodium', 'paracetamol'],
+    ['thiếu gốc muối, kèm hàm lượng', 'Warfarin 5mg', 'Paracetamol 500 mg'],
+    ['tên biệt dược', 'Coumadin', 'Tylenol'],
+    ['tên viết tắt', 'warfarin', 'APAP'],
+  ])('finds the interaction when names differ from the catalog: %s', async (_case, a, b) => {
+    mockCatalog([
+      { id: 'd1', name: 'Warfarin Sodium', abbreviation: null, alternateNames: 'Carfin;Coumadin' },
+      { id: 'd2', name: 'Acetaminophen', abbreviation: 'APAP', alternateNames: 'Paracetamol;Tylenol' },
+    ]);
+    mockInterFind.mockResolvedValue([{ id: 'i1', drugAId: 'd1', drugBId: 'd2' }]);
+
+    const result = await checkDrugInteractions([a, b]);
+    expect(result.interactions).toHaveLength(1);
+    expect(result.uncheckedDrugs).toEqual([]);
+  });
+
+  it('reports a catalog drug that has no interaction data at all', async () => {
+    mockCatalog([
+      { id: 'd1', name: 'Warfarin Sodium', _count: { interactionsA: 0, interactionsB: 0 } },
+      { id: 'd2', name: 'Aspirin' },
+    ]);
+    mockInterFind.mockResolvedValue([]);
+    expect(await checkDrugInteractions(['Warfarin', 'Aspirin'])).toEqual({ interactions: [], uncheckedDrugs: ['Warfarin'] });
+  });
+
+  it('ignores an interaction between two catalog entries that share one typed name', async () => {
+    mockCatalog([
+      { id: 'd1', name: 'Decitabine', abbreviation: 'DAC', alternateNames: null },
+      { id: 'd2', name: 'Daclizumab', abbreviation: 'DAC', alternateNames: null },
+      { id: 'd3', name: 'Aspirin', abbreviation: null, alternateNames: null },
+    ]);
+    mockInterFind.mockResolvedValue([{ id: 'i1', drugAId: 'd1', drugBId: 'd2' }]);
+    expect((await checkDrugInteractions(['DAC', 'Aspirin'])).interactions).toEqual([]);
+  });
+
   it('queries interactions between found drug IDs', async () => {
-    mockDrugFind.mockResolvedValue([
+    mockCatalog([
       { id: 'd1', name: 'Aspirin' },
       { id: 'd2', name: 'Warfarin' },
     ]);
@@ -59,18 +98,18 @@ describe('checkDrugInteractions', () => {
     ]);
 
     const result = await checkDrugInteractions(['Aspirin', 'Warfarin']);
-    expect(result).toHaveLength(1);
-    expect(result[0].severity).toBe('HIGH');
+    expect(result.interactions).toHaveLength(1);
+    expect(result.interactions[0].severity).toBe('HIGH');
     expect(mockInterFind).toHaveBeenCalledWith(expect.objectContaining({
       where: { OR: [{ drugAId: { in: ['d1', 'd2'] }, drugBId: { in: ['d1', 'd2'] } }] },
     }));
   });
 
-  it('returns empty when no drugs match catalog', async () => {
-    mockDrugFind.mockResolvedValue([]);
+  it('reports drugs that are not in the catalog instead of staying silent', async () => {
+    mockCatalog([]);
     mockInterFind.mockResolvedValue([]);
     const result = await checkDrugInteractions(['FakeDrug1', 'FakeDrug2']);
-    expect(result).toEqual([]);
+    expect(result).toEqual({ interactions: [], uncheckedDrugs: ['FakeDrug1', 'FakeDrug2'] });
   });
 });
 
@@ -90,8 +129,7 @@ describe('getActiveDrugNames', () => {
 
 describe('createPrescription', () => {
   it('checks permission and patient ownership before creating', async () => {
-    mockDrugFind.mockResolvedValue([]);
-    mockInterFind.mockResolvedValue([]);
+    mockCatalog([{ id: 'd1', name: 'Paracetamol' }]);
     mockCreate.mockResolvedValue({ id: 'rx1', items: [{ drugName: 'Paracetamol' }] });
 
     await createPrescription('v1', [{ drugName: 'Paracetamol' }], 'DOCTOR', 'u1');
@@ -117,8 +155,8 @@ describe('createPrescription', () => {
   });
 
   it('blocks save and returns needsAck when interactions found but not confirmed', async () => {
-    mockDrugFind.mockResolvedValue([{ id: 'd1' }, { id: 'd2' }]);
-    mockInterFind.mockResolvedValue([{ id: 'i1', severity: 'MEDIUM' }]);
+    mockCatalog([{ id: 'd1', name: 'A' }, { id: 'd2', name: 'B' }]);
+    mockInterFind.mockResolvedValue([{ id: 'i1', drugAId: 'd1', drugBId: 'd2', severity: 'MEDIUM' }]);
 
     const result = await createPrescription('v1', [{ drugName: 'A' }, { drugName: 'B' }], 'DOCTOR', 'u1');
     expect(result.needsAck).toBe(true);
@@ -131,21 +169,28 @@ describe('createPrescription', () => {
     mockPrescriptionFindMany.mockResolvedValue([
       { prescribedAt: new Date(), items: [{ drugName: 'Warfarin', duration: '30 ngày' }] },
     ]);
-    mockDrugFind.mockResolvedValue([{ id: 'd1', name: 'Warfarin' }, { id: 'd2', name: 'Aspirin' }]);
-    mockInterFind.mockResolvedValue([{ id: 'i1', severity: 'HIGH' }]);
+    mockCatalog([{ id: 'd1', name: 'Warfarin' }, { id: 'd2', name: 'Aspirin' }]);
+    mockInterFind.mockResolvedValue([{ id: 'i1', drugAId: 'd1', drugBId: 'd2', severity: 'HIGH' }]);
 
     const result = await createPrescription('v1', [{ drugName: 'Aspirin' }], 'DOCTOR', 'u1');
 
-    expect(mockDrugFind).toHaveBeenCalledWith(expect.objectContaining({
-      where: { name: { in: expect.arrayContaining(['Warfarin', 'Aspirin']) } },
-    }));
+    expect(result.interactions).toHaveLength(1);
     expect(result.needsAck).toBe(true);
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, '', '   '])('refuses to save an interacting prescription without a reason (note: %j)', async (note) => {
+    mockCatalog([{ id: 'd1', name: 'A' }, { id: 'd2', name: 'B' }]);
+    mockInterFind.mockResolvedValue([{ id: 'i1', drugAId: 'd1', drugBId: 'd2', severity: 'HIGH' }]);
+    await expect(
+      createPrescription('v1', [{ drugName: 'A' }, { drugName: 'B' }], 'DOCTOR', 'u1', { confirmed: true, note })
+    ).rejects.toThrow('Vui lòng nhập lý do');
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   it('creates and records interaction acknowledgment when confirmed, linking the prescribing doctor', async () => {
-    mockDrugFind.mockResolvedValue([{ id: 'd1' }, { id: 'd2' }]);
-    mockInterFind.mockResolvedValue([{ id: 'i1', severity: 'HIGH' }]);
+    mockCatalog([{ id: 'd1', name: 'A' }, { id: 'd2', name: 'B' }]);
+    mockInterFind.mockResolvedValue([{ id: 'i1', drugAId: 'd1', drugBId: 'd2', severity: 'HIGH' }]);
     mockCreate.mockResolvedValue({ id: 'rx1', items: [] });
 
     const result = await createPrescription(
@@ -163,12 +208,34 @@ describe('createPrescription', () => {
   });
 
   it('creates without acknowledgment fields when no interactions exist', async () => {
-    mockDrugFind.mockResolvedValue([]);
-    mockInterFind.mockResolvedValue([]);
+    mockCatalog([{ id: 'd1', name: 'Paracetamol' }]);
     mockCreate.mockResolvedValue({ id: 'rx2', items: [] });
 
     const result = await createPrescription('v1', [{ drugName: 'Paracetamol' }], 'DOCTOR', 'u1');
     expect(result.needsAck).toBe(false);
     expect(result.prescription?.id).toBe('rx2');
+    expect(mockCreate.mock.calls[0][0].data.interactionAckAt).toBeUndefined();
+    expect(mockCreate.mock.calls[0][0].data.interactionAckNote).toBeUndefined();
+  });
+
+  it('asks for confirmation when a new drug is not in the catalog, then records it on the prescription', async () => {
+    mockCatalog([]);
+    mockCreate.mockResolvedValue({ id: 'rx3', items: [] });
+
+    const first = await createPrescription('v1', [{ drugName: 'Thuốc lạ' }], 'DOCTOR', 'u1');
+    expect(first).toEqual({ needsAck: true, interactions: [], uncheckedDrugs: ['Thuốc lạ'] });
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    await createPrescription('v1', [{ drugName: 'Thuốc lạ' }], 'DOCTOR', 'u1', { confirmed: true });
+    const { data } = mockCreate.mock.calls[0][0];
+    expect(data.interactionAckNote).toBe('Chưa kiểm tra được tương tác của: Thuốc lạ');
+    expect(data.interactionAckAt).toBeUndefined();
+  });
+
+  it('still checks a drug prescribed for "2 tuần" on its tenth day', async () => {
+    mockPrescriptionFindMany.mockResolvedValue([
+      { prescribedAt: new Date(Date.now() - 9 * 24 * 3600 * 1000), items: [{ drugName: 'Warfarin', duration: '2 tuần' }] },
+    ]);
+    expect(await getActiveDrugNames('p1')).toEqual(['Warfarin']);
   });
 });

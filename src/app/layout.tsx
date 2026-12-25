@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "108|Future",
-  description: "Hệ thống quản lý điều trị bệnh nhân ung thư",
+  title: "108|Future – Phương pháp và hệ thống cảnh báo tương tác thuốc và theo dõi tác dụng phụ, tuân thủ điều trị ở người bệnh ung thư",
+  description: "Phương pháp và hệ thống cảnh báo tương tác thuốc và theo dõi tác dụng phụ, tuân thủ điều trị ở người bệnh ung thư",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -10,17 +10,21 @@ export async function GET() {
   try {
     await assertPermission('reports', auth.session.role);
 
-    const totalPatients = await prisma.patientProfile.count();
-    const totalVisits = await prisma.visit.count();
-    const totalPrescriptions = await prisma.prescription.count();
-    const totalSideEffects = await prisma.sideEffectReport.count();
+    // 6 truy vấn độc lập — chạy song song thay vì tuần tự để giảm tổng thời gian chờ round-trip tới DB.
+    const [totalPatients, totalVisits, totalPrescriptions, totalSideEffects, grouped, firstVisitsWithoutCancerType] = await Promise.all([
+      prisma.patientProfile.count(),
+      prisma.visit.count(),
+      prisma.prescription.count(),
+      prisma.sideEffectReport.count(),
+      // Thống kê số bệnh nhân theo từng Loại ung thư (tính theo lượt khám lần đầu — mỗi bệnh nhân chỉ tính 1 lần theo loại ung thư đã chẩn đoán ở lượt khám đầu tiên).
+      prisma.visit.groupBy({
+        by: ['cancerTypeId'],
+        where: { type: 'FIRST', cancerTypeId: { not: null } },
+        _count: { _all: true }
+      }),
+      prisma.visit.count({ where: { type: 'FIRST', cancerTypeId: null } }),
+    ]);
 
-    // Thống kê số bệnh nhân theo từng Loại ung thư (tính theo lượt khám lần đầu — mỗi bệnh nhân chỉ tính 1 lần theo loại ung thư đã chẩn đoán ở lượt khám đầu tiên).
-    const grouped = await prisma.visit.groupBy({
-      by: ['cancerTypeId'],
-      where: { type: 'FIRST', cancerTypeId: { not: null } },
-      _count: { _all: true }
-    });
     const cancerTypeIds = grouped.map((g) => g.cancerTypeId as string);
     const cancerTypes = await prisma.catalogCancerType.findMany({
       where: { id: { in: cancerTypeIds } },
@@ -33,10 +37,6 @@ export async function GET() {
       })
       .filter((x): x is { name: string; stage: string | null; patientCount: number } => x !== null)
       .sort((a, b) => b.patientCount - a.patientCount);
-
-    const firstVisitsWithoutCancerType = await prisma.visit.count({
-      where: { type: 'FIRST', cancerTypeId: null }
-    });
 
     return NextResponse.json({
       stats: {

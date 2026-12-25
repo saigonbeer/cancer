@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/requireRole';
-import { createPrescription, getPrescriptionsByPatient, getPrescriptionsByDoctor, checkDrugInteractions } from '@/services/prescription.service';
+import { createPrescription, getPrescriptionsByPatient, getPrescriptionsByDoctor } from '@/services/prescription.service';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole('DOCTOR', 'ADMIN');

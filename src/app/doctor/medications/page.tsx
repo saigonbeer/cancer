@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { DurationInput } from '@/components/DurationInput';
+import { UncheckedDrugsNotice } from '@/components/UncheckedDrugsNotice';
 
 type Tab = 'history' | 'new';
 
@@ -94,7 +96,7 @@ export default function DoctorMedicationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
-  const [pendingAck, setPendingAck] = useState<{ visitId: string; items: any[]; interactions: any[] } | null>(null);
+  const [pendingAck, setPendingAck] = useState<{ visitId: string; items: any[]; interactions: any[]; uncheckedDrugs: string[] } | null>(null);
   const [ackNote, setAckNote] = useState('');
   const [confirming, setConfirming] = useState(false);
 
@@ -204,7 +206,7 @@ export default function DoctorMedicationsPage() {
         return;
       }
       if (data.needsAck) {
-        setPendingAck({ visitId: visitId!, items, interactions: data.interactions || [] });
+        setPendingAck({ visitId: visitId!, items, interactions: data.interactions || [], uncheckedDrugs: data.uncheckedDrugs || [] });
         setAckNote('');
         return;
       }
@@ -242,7 +244,7 @@ export default function DoctorMedicationsPage() {
       setWarnings(pendingAck.interactions);
       setPendingAck(null);
       setAckNote('');
-      setMessage('Đã lưu đơn thuốc (đã xác nhận tương tác thuốc).');
+      setMessage(pendingAck.interactions.length > 0 ? 'Đã lưu đơn thuốc (đã xác nhận tương tác thuốc).' : 'Đã lưu đơn thuốc.');
       setRows([emptyRow()]);
       if (selected) loadPatientData(selected.id);
       loadMyPrescriptions();
@@ -406,6 +408,11 @@ export default function DoctorMedicationsPage() {
                       ))}
                     </tbody>
                   </table>
+                  {!pr.interactionAckAt && pr.interactionAckNote && (
+                    <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--amber)', background: 'var(--amber-tint)', borderRadius: 8, padding: '8px 10px' }}>
+                      ⚠ {pr.interactionAckNote}
+                    </div>
+                  )}
                   {pr.interactionAckAt && (
                     <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--red)', background: 'var(--red-tint)', borderRadius: 8, padding: '8px 10px' }}>
                       ⚠ Bác sĩ đã xác nhận kê đơn dù có tương tác thuốc ({fmtDate(pr.interactionAckAt)}){pr.interactionAckNote ? `: ${pr.interactionAckNote}` : '.'}
@@ -421,12 +428,15 @@ export default function DoctorMedicationsPage() {
               <div className='sec-head'><h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Kê đơn thuốc mới</h2></div>
               <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {rows.map((r, i) => (
-                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.7fr 0.7fr 1fr 1fr 0.8fr 1fr auto', gap: 8, alignItems: 'end' }}>
+                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1.5fr 0.6fr 0.6fr 0.9fr 1.6fr 0.7fr 1fr auto', gap: 8, alignItems: 'end' }}>
                     <DrugAutocomplete value={r.drugName} onChange={(v) => updateRow(i, 'drugName', v)} />
                     <Field label='Liều' value={r.dose} onChange={(v) => updateRow(i, 'dose', v)} placeholder='8' />
                     <Field label='Đơn vị' value={r.unit} onChange={(v) => updateRow(i, 'unit', v)} placeholder='mg' />
                     <Field label='Tần suất' value={r.frequency} onChange={(v) => updateRow(i, 'frequency', v)} placeholder='2 lần/ngày' />
-                    <Field label='Thời gian dùng' value={r.duration} onChange={(v) => updateRow(i, 'duration', v)} placeholder='7 ngày' />
+                    <div>
+                      <label className='field-label'>Thời gian dùng</label>
+                      <DurationInput value={r.duration} onChange={(v) => updateRow(i, 'duration', v)} />
+                    </div>
                     <Field label='Số lượng' value={r.quantity} onChange={(v) => updateRow(i, 'quantity', v)} placeholder='14' />
                     <Field label='Giờ nhắc uống' value={r.reminderTimes} onChange={(v) => updateRow(i, 'reminderTimes', v)} placeholder='08:00, 20:00' />
                     <button type='button' onClick={() => setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : rows)} style={{ border: 'none', background: 'none', color: 'var(--red)', cursor: 'pointer', fontSize: 16, paddingBottom: 10 }}>✕</button>
@@ -445,9 +455,11 @@ export default function DoctorMedicationsPage() {
       {pendingAck && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
           <div className='sec-card' style={{ width: 520, maxWidth: '90vw', padding: 24 }}>
-            <h2 style={{ fontSize: 18, fontWeight: 700, marginTop: 0, color: 'var(--red)' }}>⚠ Phát hiện tương tác thuốc</h2>
+            <h2 style={{ fontSize: 18, fontWeight: 700, marginTop: 0, color: 'var(--red)' }}>
+              ⚠ {pendingAck.interactions.length > 0 ? 'Phát hiện tương tác thuốc' : 'Có thuốc chưa kiểm tra được tương tác'}
+            </h2>
             <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 12 }}>
-              Đơn thuốc này có tương tác với thuốc khác. Xác nhận bạn đã biết và vẫn muốn kê đơn.
+              Đơn thuốc <strong>chưa được lưu</strong>. Xác nhận bạn đã biết các cảnh báo dưới đây và vẫn muốn kê đơn.
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16, maxHeight: 220, overflowY: 'auto' }}>
               {pendingAck.interactions.map((w: any, i: number) => (
@@ -456,8 +468,9 @@ export default function DoctorMedicationsPage() {
                   <div style={{ marginTop: 4 }}>{w.description}</div>
                 </div>
               ))}
+              <UncheckedDrugsNotice drugs={pendingAck.uncheckedDrugs} />
             </div>
-            <label className='field-label'>Lý do vẫn kê đơn (khuyến nghị ghi rõ, đặc biệt nếu mức độ nặng)</label>
+            <label className='field-label'>Lý do vẫn kê đơn {pendingAck.interactions.length > 0 ? '(bắt buộc)' : '(tùy chọn)'}</label>
             <textarea
               rows={3}
               value={ackNote}
@@ -467,7 +480,7 @@ export default function DoctorMedicationsPage() {
             {error && <div style={{ color: 'var(--red)', fontSize: 13, marginTop: 8 }}>{error}</div>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
               <button type='button' className='ghostbtn' onClick={() => { setPendingAck(null); setAckNote(''); }}>Hủy, không kê</button>
-              <button type='button' className='addbtn' style={{ background: 'var(--red)', borderColor: 'var(--red)' }} onClick={confirmAck} disabled={confirming}>
+              <button type='button' className='addbtn' style={{ background: 'var(--red)', borderColor: 'var(--red)' }} onClick={confirmAck} disabled={confirming || (pendingAck.interactions.length > 0 && !ackNote.trim())}>
                 {confirming ? 'Đang lưu...' : 'Xác nhận, vẫn kê đơn'}
               </button>
             </div>

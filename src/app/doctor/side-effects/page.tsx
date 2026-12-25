@@ -13,10 +13,6 @@ const DECISIONS = [
 
 type Sheet = { managementNote: string; outcome: string; regimenDecision: string; decisionReason: string };
 
-const thStyle: React.CSSProperties = {
-  textAlign: 'left', fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)', padding: '10px 14px', borderBottom: '1px solid var(--line)',
-};
-
 const fieldStyle: React.CSSProperties = {
   width: '100%', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', background: '#fff',
 };
@@ -162,7 +158,7 @@ function AiAlertsPanel() {
   return (
     <section className='sec-card'>
       <div className='sec-head' style={{ justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Cảnh báo AI</h2>
+        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Cảnh báo sớm</h2>
         <span className='pill' style={{ background: 'var(--amber-tint)', color: 'var(--amber)' }}>Gợi ý, chờ BS xác nhận</span>
       </div>
       {loading ? (

@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { assertPermission } from '@/lib/rbac';
 import { assertOwnsPatient } from '@/lib/ownership';
 import { startOfDay, isActiveOn } from '@/lib/medicationSchedule';
+import { matchDrugs, normalizeDrugName } from '@/lib/drugMatch';
 import type { Role } from '@/lib/auth';
 
 /** Tên các thuốc đang trong thời gian sử dụng hiện hành của bệnh nhân (gộp mọi đơn, không trùng lặp). */
@@ -21,17 +22,25 @@ export async function getActiveDrugNames(patientId: string): Promise<string[]> {
   return Array.from(names);
 }
 
+/** Tương tác giữa các thuốc, kèm những thuốc chưa kiểm tra được: ngoài danh mục hoặc chưa có dữ liệu tương tác. */
 export async function checkDrugInteractions(drugNames: string[]) {
-  if (!drugNames || drugNames.length < 2) return [];
+  if (drugNames.length === 0) return { interactions: [], uncheckedDrugs: [] };
 
-  const drugs = await prisma.catalogDrug.findMany({
-    where: {
-      name: { in: drugNames }
+  const catalog = await prisma.catalogDrug.findMany({
+    select: {
+      id: true, name: true, abbreviation: true, alternateNames: true,
+      _count: { select: { interactionsA: true, interactionsB: true } }
     }
   });
+  const matched = matchDrugs(drugNames, catalog);
+  const idsWithData = new Set(catalog.filter((d) => d._count.interactionsA + d._count.interactionsB > 0).map((d) => d.id));
+  const uncheckedDrugs = drugNames.filter(
+    (name) => !Array.from(matched.get(normalizeDrugName(name)) ?? []).some((id) => idsWithData.has(id))
+  );
+  if (matched.size < 2) return { interactions: [], uncheckedDrugs };
 
-  const drugIds = drugs.map((d) => d.id);
-  const interactions = await prisma.drugInteraction.findMany({
+  const drugIds = Array.from(new Set(Array.from(matched.values()).flatMap((ids) => Array.from(ids))));
+  const candidates = await prisma.drugInteraction.findMany({
     where: {
       OR: [
         { drugAId: { in: drugIds }, drugBId: { in: drugIds } }
@@ -43,7 +52,13 @@ export async function checkDrugInteractions(drugNames: string[]) {
     }
   });
 
-  return interactions;
+  // Một tên có thể trỏ tới nhiều mục danh mục; chỉ giữ tương tác giữa hai thuốc khác nhau.
+  const groups = Array.from(matched.values());
+  const interactions = candidates.filter((i) =>
+    groups.some((a) => a.has(i.drugAId) && groups.some((b) => b !== a && b.has(i.drugBId)))
+  );
+
+  return { interactions, uncheckedDrugs };
 }
 
 export async function createPrescription(
@@ -74,19 +89,28 @@ export async function createPrescription(
   const activeDrugNames = await getActiveDrugNames(visit.patientId);
   const newDrugNames = items.map((i) => i.drugName);
   const drugNames = Array.from(new Set([...activeDrugNames, ...newDrugNames]));
-  const interactions = await checkDrugInteractions(drugNames);
+  const { interactions, uncheckedDrugs } = await checkDrugInteractions(drugNames);
+  const newUnchecked = uncheckedDrugs.filter((name) => newDrugNames.includes(name));
 
-  // Có tương tác nhưng bác sĩ chưa xác nhận: không lưu đơn, trả cảnh báo để bác sĩ xác nhận trước.
-  if (interactions.length > 0 && !ack?.confirmed) {
-    return { needsAck: true as const, interactions };
+  // Có tương tác, hoặc thuốc mới kê chưa kiểm tra được, mà bác sĩ chưa xác nhận: không lưu đơn.
+  if ((interactions.length > 0 || newUnchecked.length > 0) && !ack?.confirmed) {
+    return { needsAck: true as const, interactions, uncheckedDrugs };
   }
+  if (interactions.length > 0 && !ack?.note?.trim()) {
+    throw new Error('Vui lòng nhập lý do vẫn kê đơn khi có tương tác thuốc.');
+  }
+
+  const ackNote = [
+    ack?.note?.trim(),
+    newUnchecked.length > 0 ? `Chưa kiểm tra được tương tác của: ${newUnchecked.join(', ')}` : undefined,
+  ].filter(Boolean).join('. ');
 
   const prescription = await prisma.prescription.create({
     data: {
       visitId,
       prescribedById: doctorProfile?.id,
       interactionAckAt: interactions.length > 0 ? new Date() : undefined,
-      interactionAckNote: interactions.length > 0 ? ack?.note || undefined : undefined,
+      interactionAckNote: ackNote || undefined,
       items: {
         create: items.map((item) => ({
           drugName: item.drugName,
@@ -102,7 +126,7 @@ export async function createPrescription(
     include: { items: true, prescribedByDoctor: { select: { user: { select: { name: true } } } } }
   });
 
-  return { needsAck: false as const, prescription, interactions };
+  return { needsAck: false as const, prescription, interactions, uncheckedDrugs };
 }
 
 export async function getPrescriptionsByPatient(patientId: string, doctorUserId: string, role: Role) {

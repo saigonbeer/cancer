@@ -47,32 +47,32 @@ describe('getPatientMedicationView', async () => {
     expect(result.adherence.percent).toBeNull();
   });
 
-  it('computes adherence correctly with all doses taken', async () => {
-    const now = new Date();
-    const today = new Date(now); today.setHours(0, 0, 0, 0);
-    const prescribedAt = new Date(today.getTime() - 3 * 86400000);
+  it('counts doses by Vietnam time regardless of the server time zone', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-05T02:00:00Z')); // 09:00 ngày 5/12 giờ Việt Nam
+    try {
+      mockProfileFind.mockResolvedValue({ id: 'p1' });
+      mockPrescFind.mockResolvedValue([{
+        id: 'rx1',
+        prescribedAt: new Date('2026-12-03T03:00:00Z'),
+        items: [{
+          id: 'it1', drugName: 'Paracetamol', dose: '1', unit: 'viên',
+          frequency: '2 lần/ngày', duration: '1 tuần', quantity: '14', reminderTimes: '08:00, 20:00',
+        }],
+      }]);
+      const item = { drugName: 'Paracetamol', dose: '1', unit: 'viên' };
+      mockLogFind.mockResolvedValue([
+        { id: 'l1', prescriptionItemId: 'it1', scheduledAt: new Date('2026-12-05T01:00:00Z'), status: 'TAKEN', prescriptionItem: item },
+        { id: 'l2', prescriptionItemId: 'it1', scheduledAt: new Date('2026-12-04T13:00:00Z'), status: 'TAKEN', prescriptionItem: item },
+      ]);
 
-    mockProfileFind.mockResolvedValue({ id: 'p1' });
-    mockPrescFind.mockResolvedValue([{
-      id: 'rx1',
-      prescribedAt,
-      items: [{
-        id: 'it1', drugName: 'Paracetamol', dose: '1', unit: 'viên',
-        frequency: '2 lần/ngày', duration: '7 ngày', quantity: '14',
-        reminderTimes: '08:00, 20:00',
-      }],
-    }]);
-
-    const scheduled08 = new Date(today); scheduled08.setHours(8, 0, 0, 0);
-    mockLogFind.mockResolvedValue([
-      { id: 'l1', prescriptionItemId: 'it1', scheduledAt: scheduled08, status: 'TAKEN', prescriptionItem: { drugName: 'Paracetamol', dose: '1', unit: 'viên' } },
-    ]);
-
-    const result = await getPatientMedicationView('u1');
-    expect(result.activeItems.length).toBeGreaterThan(0);
-    expect(result.activeItems[0].drugName).toBe('Paracetamol');
-    expect(result.adherence.taken).toBeGreaterThanOrEqual(0);
-    expect(typeof result.adherence.percent === 'number' || result.adherence.percent === null).toBe(true);
+      const result = await getPatientMedicationView('u1');
+      // Ngày 3 và 4: hai liều mỗi ngày; ngày 5: chỉ liều 08:00 đã đến giờ.
+      expect(result.adherence).toEqual({ taken: 2, expected: 5, percent: 40 });
+      expect(result.today.map((d) => [d.time, d.due, d.status])).toEqual([['08:00', true, 'TAKEN'], ['20:00', false, null]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

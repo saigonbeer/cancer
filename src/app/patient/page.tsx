@@ -5,19 +5,32 @@ import Link from 'next/link';
 export default async function PatientDashboard() {
   const session = await getCurrentSession();
 
-  const profile = session
-    ? await prisma.patientProfile.findUnique({
+  // Nếu DB chập chờn tạm thời, chỉ phần hồ sơ tóm tắt bị ảnh hưởng — không để cả trang chủ
+  // của bệnh nhân sập trắng (đây là trang đầu tiên sau đăng nhập).
+  let profile = null;
+  let profileError = false;
+  if (session) {
+    try {
+      profile = await prisma.patientProfile.findUnique({
         where: { userId: session.userId },
         include: {
           doctor: { include: { user: { select: { name: true, phone: true } } } },
           visits: { orderBy: { visitDate: 'desc' }, take: 1 },
           sideEffectReports: { orderBy: { createdAt: 'desc' }, take: 3 }
         }
-      })
-    : null;
+      });
+    } catch {
+      profileError = true;
+    }
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      {profileError && (
+        <div style={{ background: 'var(--amber-tint)', color: 'var(--amber)', borderRadius: 8, padding: '10px 14px', fontSize: 13 }}>
+          Không tải được hồ sơ tóm tắt (lỗi kết nối tạm thời) — vui lòng tải lại trang. Các mục khác vẫn dùng được bình thường.
+        </div>
+      )}
       <div>
         <div style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.08em', color: 'var(--teal)', textTransform: 'uppercase' }}>
           Cổng Thông Tin Bệnh Nhân
@@ -32,7 +45,7 @@ export default async function PatientDashboard() {
         <div className='sec-card' style={{ padding: 20 }}>
           <div style={{ fontSize: 13, color: 'var(--ink-soft)', fontWeight: 600 }}>Lần khám gần nhất</div>
           <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--teal)', marginTop: 8 }}>
-            {profile?.visits?.[0] ? new Date(profile.visits[0].visitDate).toLocaleDateString('vi-VN') : 'Chưa có'}
+            {profile?.visits?.[0] ? new Date(profile.visits[0].visitDate).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : 'Chưa có'}
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 4 }}>
             {profile?.visits?.[0]?.diagnosis || 'Theo dõi định kỳ'}

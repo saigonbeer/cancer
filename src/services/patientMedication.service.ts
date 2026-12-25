@@ -161,7 +161,7 @@ export async function getPatientMedicationView(userId: string) {
 
   // Tương tác thuốc: đối chiếu toàn bộ thuốc đang dùng hiện hành, không chỉ trong 1 đơn.
   const activeDrugNames = Array.from(new Set(activeItems.map((it) => it.drugName)));
-  const rawInteractions = await checkDrugInteractions(activeDrugNames);
+  const rawInteractions = activeDrugNames.length < 2 ? [] : (await checkDrugInteractions(activeDrugNames)).interactions;
   const interactions = rawInteractions.map((i) => ({
     id: i.id,
     severity: i.severity,

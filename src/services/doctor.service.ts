@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { assertPermission } from '@/lib/rbac';
 import type { Role } from '@/lib/auth';
+import { DAY_MS, startOfDay } from '@/lib/medicationSchedule';
 
 export async function getDoctorDashboardStats(userId: string) {
   const doctor = await prisma.doctorProfile.findUnique({ where: { userId } });
@@ -8,10 +9,8 @@ export async function getDoctorDashboardStats(userId: string) {
     return { activePatients: 0, urgentAlerts: 0, todayAppointments: 0, weeklyChemo: 0 };
   }
 
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-  const endOfDay = new Date();
-  endOfDay.setHours(23, 59, 59, 999);
+  const today = startOfDay(new Date());
+  const tomorrow = new Date(today.getTime() + DAY_MS);
 
   // 4 truy vấn độc lập — chạy song song thay vì tuần tự để giảm tổng thời gian chờ round-trip tới DB.
   const [activePatients, urgentAlerts, todayAppointments, weeklyChemo] = await Promise.all([
@@ -31,7 +30,7 @@ export async function getDoctorDashboardStats(userId: string) {
     prisma.appointment.count({
       where: {
         doctorId: userId,
-        datetime: { gte: startOfDay, lte: endOfDay }
+        datetime: { gte: today, lt: tomorrow }
       }
     }),
     prisma.visit.count({

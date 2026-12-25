@@ -2,11 +2,21 @@ import { getCurrentSession } from '@/lib/auth';
 import { getDoctorDashboardStats } from '@/services/doctor.service';
 import Link from 'next/link';
 
+const EMPTY_STATS = { activePatients: 0, urgentAlerts: 0, todayAppointments: 0, weeklyChemo: 0 };
+
 export default async function DoctorDashboard() {
   const session = await getCurrentSession();
-  const stats = session
-    ? await getDoctorDashboardStats(session.userId)
-    : { activePatients: 0, urgentAlerts: 0, todayAppointments: 0, weeklyChemo: 0 };
+  // Nếu DB chập chờn tạm thời, chỉ ô số liệu bị ảnh hưởng — không để cả trang chủ của bác sĩ
+  // sập trắng (đây là trang đầu tiên sau đăng nhập, sập ở đây là chặn đứng mọi thao tác).
+  let stats = EMPTY_STATS;
+  let statsError = false;
+  if (session) {
+    try {
+      stats = await getDoctorDashboardStats(session.userId);
+    } catch {
+      statsError = true;
+    }
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -16,6 +26,12 @@ export default async function DoctorDashboard() {
         </div>
         <h1 style={{ margin: '4px 0 0', fontSize: 26, fontWeight: 700 }}>Chào Bác sĩ {session?.name}</h1>
       </div>
+
+      {statsError && (
+        <div style={{ background: 'var(--amber-tint)', color: 'var(--amber)', borderRadius: 8, padding: '10px 14px', fontSize: 13 }}>
+          Không tải được số liệu tổng quan (lỗi kết nối tạm thời) — vui lòng tải lại trang. Các mục khác vẫn dùng được bình thường.
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
         <div className='sec-card' style={{ padding: 20 }}>

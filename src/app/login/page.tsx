@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 
 const ROLE_HOME: Record<string, string> = {
   DOCTOR: "/doctor",
@@ -10,7 +9,6 @@ const ROLE_HOME: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +59,9 @@ export default function LoginPage() {
             alt="108|Future"
             style={{ width: "100%", height: "auto", objectFit: "contain", borderRadius: 14, background: "#fff", marginTop: "20pt" }}
           />
-          <div style={{ fontSize: 19, fontWeight: 700, textAlign: "center", marginTop: "20pt", color: "#0A534D" }}>PHẦN MỀM QUẢN LÝ ĐIỀU TRỊ</div>
+          <h1 style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.45, textAlign: "center", textWrap: "balance", margin: "20pt 0 0", color: "#0A534D" }}>
+            Phương pháp và hệ thống cảnh báo tương tác thuốc và theo dõi tác dụng phụ, tuân thủ điều trị ở người bệnh ung thư
+          </h1>
         </div>
 
         <form

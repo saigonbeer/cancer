@@ -1,16 +1,37 @@
 /** Tiện ích dùng chung để tính "thuốc nào đang trong thời gian sử dụng hiện hành" cho 1 bệnh nhân. */
 
+import { stripDiacritics } from '@/lib/text';
+
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Máy chủ chạy giờ UTC nên không dùng setHours(); Việt Nam cố định UTC+7, không đổi giờ mùa hè.
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** 00:00 giờ Việt Nam của ngày chứa thời điểm d. */
 export function startOfDay(d: Date) {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
+  return new Date(Math.floor((d.getTime() + VN_OFFSET_MS) / DAY_MS) * DAY_MS - VN_OFFSET_MS);
 }
 
+const DAYS_PER_UNIT: Record<string, number> = { ngay: 1, tuan: 7, thang: 30, nam: 365 };
+
+/**
+ * Số ngày dùng thuốc, ví dụ "2 tuần" → 14. Khoảng "10-14 ngày" lấy số lớn hơn.
+ * Trả null khi không chắc chắn: thuốc được coi là còn dùng để không bị bỏ khỏi kiểm tra tương tác.
+ */
 export function activeDays(duration?: string | null): number | null {
-  const m = (duration || '').match(/(\d+)/);
-  return m ? Number(m[1]) : null;
+  const text = stripDiacritics(duration || '').toLowerCase().replace(/(\d+)\s*[-–]\s*(\d+)/g, '$2').trim();
+  if (/^\d+$/.test(text)) return Number(text);
+
+  const parts = Array.from(text.matchAll(/(\d+(?:[.,]\d+)?)\s*([a-z]*)/g));
+  if (parts.length === 0) return null;
+
+  let total = 0;
+  for (const [, amount, unit] of parts) {
+    const perUnit = DAYS_PER_UNIT[unit];
+    if (!perUnit) return null;
+    total += Number(amount.replace(',', '.')) * perUnit;
+  }
+  return Math.ceil(total);
 }
 
 /** Số đầu tiên trong chuỗi, ví dụ "2 viên" → 2, "20 viên" → 20. */
@@ -34,7 +55,5 @@ export function isActiveOn(prescribedAt: Date, duration: string | null | undefin
 
 export function atTime(day: Date, hhmm: string) {
   const [h, m] = hhmm.split(':').map(Number);
-  const d = new Date(day);
-  d.setHours(h || 0, m || 0, 0, 0);
-  return d;
+  return new Date(startOfDay(day).getTime() + ((h || 0) * 60 + (m || 0)) * 60 * 1000);
 }

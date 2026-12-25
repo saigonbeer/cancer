@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
   if (photo) {
     const problem = validatePhoto(photo);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-    if (photo.size > MAX_PHOTO_BYTES) return NextResponse.json({ error: 'Ảnh tối đa 5 MB.' }, { status: 400 });
+    if (photo.size > MAX_PHOTO_BYTES) return NextResponse.json({ error: 'Ảnh tối đa 4 MB.' }, { status: 400 });
     try {
       photoPath = await uploadSideEffectPhoto(profile.id, photo);
     } catch (err: any) {
